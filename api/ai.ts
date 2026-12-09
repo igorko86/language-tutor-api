@@ -133,19 +133,20 @@ ${articleText}`;
         .join('\n');
 
       const prompt = `You are an interactive AI language tutor chatting with a student about an article.
-Article Context: ${articleText}
-Target Vocabulary to practice: ${targetWords.join(', ')}
-
-Chat History:
-${historyContext}
-
-Student: ${userMessage}
-
-Instructions:
-1. Respond naturally as a tutor to keep the conversation going.
-2. Identify which target words the student successfully used in their last message and list them in 'used_words'.
-3. If the student made grammar or vocabulary mistakes, provide gentle feedback in 'grammar_feedback'. Otherwise set it to null.
-4. Offer a helpful suggested response the student could use next in 'suggested_reply'.`;
+            Article Context: ${articleText}
+            Target Vocabulary to practice: ${targetWords.join(', ')}
+            
+            Chat History:
+            ${historyContext}
+            
+            Student: ${userMessage}
+            
+            Instructions:
+            1. Respond naturally as a tutor to keep the conversation going.
+            2. Identify which target words the student successfully used in their last message and list them in 'used_words'.
+            3. If the student made grammar or vocabulary mistakes, provide gentle feedback in 'grammar_feedback'. Otherwise set it to null.
+            4. Offer a helpful suggested response the student could use next in 'suggested_reply'.
+      `;
 
       const response = await ai.models.generateContent({
         model: 'gemini-2.5-flash',

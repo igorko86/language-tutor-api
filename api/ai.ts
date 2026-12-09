@@ -1,6 +1,12 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { GoogleGenAI, Type } from '@google/genai';
 
+export interface VocabularyItem {
+  word: string;
+  translation: string;
+  context_sentence: string;
+}
+
 export interface GenerateLessonRequest {
   action: 'generateLesson';
   articleText: string;
@@ -29,9 +35,9 @@ const generateLessonSchema = {
         properties: {
           word: { type: Type.STRING },
           translation: { type: Type.STRING },
-          context: { type: Type.STRING },
+          context_sentence: { type: Type.STRING },
         },
-        required: ['word', 'translation', 'context'],
+        required: ['word', 'translation', 'context_sentence'],
       },
     },
     scenario_intro: { type: Type.STRING },
@@ -55,6 +61,14 @@ const chatSchema = {
 };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
@@ -65,7 +79,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const body = req.body as ApiRequest;
 
-  if (!body || !body.action) {
+  if (!body || typeof body !== 'object' || !body.action) {
     return res.status(400).json({ error: 'Invalid or missing request body' });
   }
 
@@ -73,19 +87,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (body.action === 'generateLesson') {
       const { articleText, level } = body;
 
-      if (!articleText || !level) {
-        return res.status(400).json({ error: 'Missing required parameters: articleText, level' });
+      if (!articleText || typeof articleText !== 'string' || !level || typeof level !== 'string') {
+        return res.status(400).json({ error: 'Missing or invalid parameters: articleText, level' });
       }
 
-      const prompt = `You are a professional language tutor. Create a personalized learning lesson based on the provided article for a student at level "${level}".
-Select key vocabulary items with Ukraine/native translations and context sentences.
-Provide a compelling scenario introduction and the first question to engage the user in a conversation.
+      const prompt = `You are a professional language tutor. Create a personalized learning lesson based on the provided article for a student at language level "${level}".
+Select key vocabulary items with translations and context sentences from the article.
+Provide a compelling scenario introduction and the first question to engage the user in a roleplay or discussion conversation.
 
 Article:
 ${articleText}`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-2.5-flash',
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -104,8 +118,14 @@ ${articleText}`;
     if (body.action === 'chat') {
       const { articleText, targetWords, chatHistory, userMessage } = body;
 
-      if (!articleText || !targetWords || !chatHistory || userMessage === undefined) {
-        return res.status(400).json({ error: 'Missing required parameters for chat action' });
+      if (
+        !articleText ||
+        typeof articleText !== 'string' ||
+        !Array.isArray(targetWords) ||
+        !Array.isArray(chatHistory) ||
+        typeof userMessage !== 'string'
+      ) {
+        return res.status(400).json({ error: 'Missing or invalid parameters for chat action' });
       }
 
       const historyContext = chatHistory
@@ -128,7 +148,7 @@ Instructions:
 4. Offer a helpful suggested response the student could use next in 'suggested_reply'.`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-2.5-flash',
         contents: prompt,
         config: {
           responseMimeType: 'application/json',

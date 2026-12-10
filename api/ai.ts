@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { GoogleGenAI, Type } from '@google/genai';
+import {type GenerateContentParameters, GoogleGenAI, Type} from '@google/genai';
 
 export interface VocabularyItem {
   word: string;
@@ -24,6 +24,31 @@ export interface ChatRequest {
 type ApiRequest = GenerateLessonRequest | ChatRequest;
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+const MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+] as const;
+
+async function generateWithFallback(
+    params: Omit<GenerateContentParameters, 'model'>
+) {
+  let lastError: unknown;
+
+  for (const model of MODELS) {
+    try {
+      return await ai.models.generateContent({ ...params, model });
+    } catch (err: any) {
+      lastError = err;
+      const status = err?.status;
+      if (status === 404 || status === 429 || status === 503) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError;
+}
 
 const generateLessonSchema = {
   type: Type.OBJECT,
@@ -78,7 +103,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const body = req.body as ApiRequest;
-
+  console.log('here')
   if (!body || typeof body !== 'object' || !body.action) {
     return res.status(400).json({ error: 'Invalid or missing request body' });
   }
@@ -92,14 +117,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       const prompt = `You are a professional language tutor. Create a personalized learning lesson based on the provided article for a student at language level "${level}".
-Select key vocabulary items with translations and context sentences from the article.
-Provide a compelling scenario introduction and the first question to engage the user in a roleplay or discussion conversation.
+        Select key vocabulary items with translations and context sentences from the article.
+        Provide a compelling scenario introduction and the first question to engage the user in a roleplay or discussion conversation.
+        
+        Article:
+        ${articleText}`;
 
-Article:
-${articleText}`;
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+      const response = await generateWithFallback({
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -117,7 +141,7 @@ ${articleText}`;
 
     if (body.action === 'chat') {
       const { articleText, targetWords, chatHistory, userMessage } = body;
-
+      console.log('BODY', body)
       if (
         !articleText ||
         typeof articleText !== 'string' ||
@@ -148,8 +172,7 @@ ${articleText}`;
             4. Offer a helpful suggested response the student could use next in 'suggested_reply'.
       `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+      const response = await generateWithFallback({
         contents: prompt,
         config: {
           responseMimeType: 'application/json',

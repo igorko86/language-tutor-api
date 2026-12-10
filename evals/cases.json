@@ -1,0 +1,32 @@
+[
+  {
+    "id": "async-handoffs-b1",
+    "level": "B1",
+    "articleText": "Remote teams often struggle with async handoffs when context stays buried in chat threads. Writing short decision logs saves hours every week."
+  },
+  {
+    "id": "coffee-habit-a2",
+    "level": "A2",
+    "articleText": "Marta stopped drinking coffee after lunch. For three days she felt sleepy at four, then her sleep got much deeper."
+  },
+  {
+    "id": "cache-invalidation-b2",
+    "level": "B2",
+    "articleText": "Stale cache entries rarely fail loudly. Users see yesterday's price, assume the checkout broke, and leave without filing a bug."
+  },
+  {
+    "id": "tiny-snippet-b1",
+    "level": "B1",
+    "articleText": "Rain delayed the ferry by forty minutes, so everyone crowded near the radiator."
+  },
+  {
+    "id": "numbers-and-names-b1",
+    "level": "B1",
+    "articleText": "In 2024, Olena moved from Lviv to Gdansk and joined a twelve-person logistics team."
+  },
+  {
+    "id": "messy-readability-b1",
+    "level": "B1",
+    "articleText": "Photo: Archive / 12 min read\nUpdated Oct 14\nCity libraries started lending thermal cameras so renters can spot cold drafts around windows before winter. Subscribe to our daily briefing.\nMost borrowers return the device within a weekend and seal two or three gaps with cheap foam tape.\nRead more: How heat pumps work"
+  }
+]

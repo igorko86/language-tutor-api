@@ -11,7 +11,8 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@google/genai": "^3.8.0"
+    "@google/genai": "^3.8.0",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

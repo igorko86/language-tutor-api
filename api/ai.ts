@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import {type GenerateContentParameters, GoogleGenAI, Type} from '@google/genai';
+import { type GenerateContentParameters, GoogleGenAI, Type } from '@google/genai';
+import { z } from 'zod';
 
 export interface VocabularyItem {
   word: string;
@@ -21,25 +22,38 @@ export interface ChatRequest {
   userMessage: string;
 }
 
-type ApiRequest = GenerateLessonRequest | ChatRequest;
+export interface AdaptTextRequest {
+  action: 'adaptText';
+  sourceText: string;
+  level: 'A2' | 'B1' | 'B2';
+}
+
+type ApiRequest = GenerateLessonRequest | ChatRequest | AdaptTextRequest;
+
+const adaptTextZodSchema = z.object({
+  action: z.literal('adaptText'),
+  sourceText: z.string().min(1, 'sourceText is required'),
+  level: z.enum(['A2', 'B1', 'B2']),
+});
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 const MODELS = [
-  'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
 
 async function generateWithFallback(
-    params: Omit<GenerateContentParameters, 'model'>
+  params: Omit<GenerateContentParameters, 'model'>
 ) {
   let lastError: unknown;
 
   for (const model of MODELS) {
     try {
       return await ai.models.generateContent({ ...params, model });
-    } catch (err: any) {
+    } catch (err: unknown) {
       lastError = err;
-      const status = err?.status;
+      const status = (err as { status?: number })?.status;
       if (status === 404 || status === 429 || status === 503) {
         continue;
       }
@@ -85,6 +99,14 @@ const chatSchema = {
   required: ['tutor_reply', 'used_words', 'suggested_reply'],
 };
 
+const adaptTextResponseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    adapted_text: { type: Type.STRING },
+  },
+  required: ['adapted_text'],
+};
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -103,12 +125,45 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const body = req.body as ApiRequest;
-  console.log('here')
+  console.log('here');
   if (!body || typeof body !== 'object' || !body.action) {
     return res.status(400).json({ error: 'Invalid or missing request body' });
   }
 
   try {
+    if (body.action === 'adaptText') {
+      const validationResult = adaptTextZodSchema.safeParse(body);
+      if (!validationResult.success) {
+        return res.status(400).json({
+          error: 'Invalid parameters',
+          details: validationResult.error.issues,
+        });
+      }
+
+      const { sourceText, level } = validationResult.data;
+
+      const prompt = `Rewrite the following text to adapt it to the CEFR language level "${level}".
+Keep all facts, main ideas, and key details intact while adjusting the vocabulary, complexity, and sentence structure to fit the ${level} level.
+
+Source Text:
+${sourceText}`;
+
+      const response = await generateWithFallback({
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: adaptTextResponseSchema,
+        },
+      });
+
+      if (!response.text) {
+        return res.status(500).json({ error: 'Empty response from Gemini API' });
+      }
+
+      const parsedData = JSON.parse(response.text);
+      return res.status(200).json(parsedData);
+    }
+
     if (body.action === 'generateLesson') {
       const { articleText, level } = body;
 
@@ -141,7 +196,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (body.action === 'chat') {
       const { articleText, targetWords, chatHistory, userMessage } = body;
-      console.log('BODY', body)
+      console.log('BODY', body);
       if (
         !articleText ||
         typeof articleText !== 'string' ||

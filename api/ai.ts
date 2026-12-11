@@ -20,6 +20,7 @@ export interface ChatRequest {
   targetWords: string[];
   chatHistory: { role: 'user' | 'tutor'; text: string }[];
   userMessage: string;
+  level?: string;
 }
 
 export interface AdaptTextRequest {
@@ -38,9 +39,9 @@ const adaptTextZodSchema = z.object({
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 const MODELS = [
+  'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
   'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
 ] as const;
 
 async function generateWithFallback(
@@ -125,7 +126,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const body = req.body as ApiRequest;
-  console.log('here');
+
   if (!body || typeof body !== 'object' || !body.action) {
     return res.status(400).json({ error: 'Invalid or missing request body' });
   }
@@ -171,9 +172,10 @@ ${sourceText}`;
         return res.status(400).json({ error: 'Missing or invalid parameters: articleText, level' });
       }
 
-      const prompt = `You are a professional language tutor. Create a personalized learning lesson based on the provided article for a student at language level "${level}".
-        Select key vocabulary items with translations and context sentences from the article.
-        Provide a compelling scenario introduction and the first question to engage the user in a roleplay or discussion conversation.
+      const prompt = `You are a friendly language tutor. Create a short lesson based on the provided article for a student at CEFR level "${level}".
+        - Select 3 to 5 useful vocabulary items from the article with translations and context sentences.
+        - Write a brief scenario_intro (1-2 short sentences matching level ${level}).
+        - Question rule for first_question: ${getQuestionRules(level)}
         
         Article:
         ${articleText}`;
@@ -196,7 +198,7 @@ ${sourceText}`;
 
     if (body.action === 'chat') {
       const { articleText, targetWords, chatHistory, userMessage } = body;
-      console.log('BODY', body);
+
       if (
         !articleText ||
         typeof articleText !== 'string' ||
@@ -210,22 +212,23 @@ ${sourceText}`;
       const historyContext = chatHistory
         .map((msg) => `${msg.role === 'user' ? 'Student' : 'Tutor'}: ${msg.text}`)
         .join('\n');
+      const level = body.level || 'B1';
+      const prompt = `You are an interactive AI language tutor chatting with a student at CEFR level "${level}" about an article.
+        Article Context: ${articleText}
+        Target Vocabulary to practice: ${targetWords.join(', ')}
+        
+        Chat History:
+        ${historyContext}
+        
+        Student: ${userMessage}
+        
+        Instructions:
+        1. Reply naturally in 1-2 short sentences matching level ${level} to keep the dialogue moving.
+        2. End tutor_reply with a question following this rule: ${getQuestionRules(level)}
+        3. Identify which target words the student successfully used in their last message and list them in 'used_words'.
+        4. If the student made grammar or vocabulary mistakes, provide one brief, gentle correction in 'grammar_feedback'. Otherwise set it to null.
+        5. Offer a short, natural reply the student could say next in 'suggested_reply' (matching level ${level}).`;
 
-      const prompt = `You are an interactive AI language tutor chatting with a student about an article.
-            Article Context: ${articleText}
-            Target Vocabulary to practice: ${targetWords.join(', ')}
-            
-            Chat History:
-            ${historyContext}
-            
-            Student: ${userMessage}
-            
-            Instructions:
-            1. Respond naturally as a tutor to keep the conversation going.
-            2. Identify which target words the student successfully used in their last message and list them in 'used_words'.
-            3. If the student made grammar or vocabulary mistakes, provide gentle feedback in 'grammar_feedback'. Otherwise set it to null.
-            4. Offer a helpful suggested response the student could use next in 'suggested_reply'.
-      `;
 
       const response = await generateWithFallback({
         contents: prompt,
@@ -247,5 +250,16 @@ ${sourceText}`;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Internal Server Error';
     return res.status(500).json({ error: message });
+  }
+}
+
+function getQuestionRules(level: string): string {
+  switch (level.toUpperCase()) {
+    case 'A2':
+      return 'Output ONLY one short, direct question sentence (8-12 words). Put all context in scenario_intro, NOT in first_question. Use basic everyday words.';
+    case 'B2':
+      return 'Output ONLY one natural question sentence (12-20 words). Do not add a statement before the question.';
+    default:
+      return 'Output ONLY one clear conversational question sentence (10-15 words) about one idea. No intro sentence before the question.';
   }
 }

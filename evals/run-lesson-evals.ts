@@ -53,14 +53,27 @@ async function main() {
         const data = (await res.json()) as Record<string, unknown>;
         const words = extractWordList(data);
         const articleLower = c.articleText.toLowerCase();
+// 1. Беремо текст питання і ріжемо по пробілах, щоб порахувати слова
+        const questionText = typeof data.first_question === 'string' ? data.first_question.trim() : '';
+        const questionWordCount = questionText ? questionText.split(/\s+/).length : 0;
 
+// 2. Визначаємо стелю слів під рівень учня (трохи з запасом від того, що просили в промпті)
+        const maxWordsByLevel: Record<string, number> = {
+            A2: 14,
+            B1: 18,
+            B2: 24,
+        };
+        const maxWords = maxWordsByLevel[c.level] ?? 18;
         const checks = {
             hasIntro: typeof data.scenario_intro === 'string' && data.scenario_intro.trim().length > 10,
             hasQuestion: typeof data.first_question === 'string' && data.first_question.includes('?'),
             hasWords: words.length >= 3,
             wordsInArticle: words.every((w) => phraseMatchesArticle(w, articleLower)),
+            simpleQuestion: questionWordCount > 0 && questionWordCount <= maxWords,
         };
-
+        if (!checks.simpleQuestion) {
+            console.log(`  question (${questionWordCount}w): "${questionText}"`);
+        }
         const ok = Object.values(checks).every(Boolean);
         if (ok) passed++;
 

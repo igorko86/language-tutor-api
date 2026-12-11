@@ -88,8 +88,8 @@ async function main() {
             keepsDialogueGoing: reply.includes('?'),
             mentionsCorrectionWhenNeeded:
                 !c.expectCorrection ||
-                typeof data.correction === 'string' ||
-                /had|wrote|instead|better/i.test(reply),
+                (typeof data.grammar_feedback === 'string' && data.grammar_feedback.trim().length > 0),
+
         };
 
         const ok = Object.values(checks).every(Boolean);

@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { type GenerateContentParameters, GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
+import {runAiGateway, runStructuredAiGateway} from "../lib/aiGateway.js";
 import { z } from 'zod';
 
 export interface VocabularyItem {
@@ -37,33 +38,30 @@ const adaptTextZodSchema = z.object({
   level: z.enum(['A2', 'B1', 'B2']),
 });
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
-const MODELS = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
-  'gemini-3.8-flash',
-] as const;
+const adaptTextOutputSchema = z.object({
+  adapted_text: z.string().min(1),
+});
 
-async function generateWithFallback(
-  params: Omit<GenerateContentParameters, 'model'>
-) {
-  let lastError: unknown;
+const generateLessonOutputSchema = z.object({
+  vocabulary: z
+      .array(
+          z.object({
+            word: z.string().min(1),
+            translation: z.string().min(1),
+            context_sentence: z.string().min(1),
+          })
+      )
+      .min(1),
+  scenario_intro: z.string().min(1),
+  first_question: z.string().min(1),
+});
 
-  for (const model of MODELS) {
-    try {
-      return await ai.models.generateContent({ ...params, model });
-    } catch (err: unknown) {
-      lastError = err;
-      const status = (err as { status?: number })?.status;
-      if (status === 404 || status === 429 || status === 503) {
-        continue;
-      }
-      throw err;
-    }
-  }
-
-  throw lastError;
-}
+const chatOutputSchema = z.object({
+  tutor_reply: z.string().min(1),
+  used_words: z.array(z.string()),
+  grammar_feedback: z.string().nullable().optional().transform((v) => v ?? null),
+  suggested_reply: z.string().min(1),
+});
 
 const generateLessonSchema = {
   type: Type.OBJECT,
@@ -144,25 +142,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { sourceText, level } = validationResult.data;
 
       const prompt = `Rewrite the following text to adapt it to the CEFR language level "${level}".
-Keep all facts, main ideas, and key details intact while adjusting the vocabulary, complexity, and sentence structure to fit the ${level} level.
+        Keep all facts, main ideas, and key details intact while adjusting the vocabulary, complexity, and sentence structure to fit the ${level} level.
+        
+        Source Text:
+        ${sourceText}`;
 
-Source Text:
-${sourceText}`;
-
-      const response = await generateWithFallback({
-        contents: prompt,
+      const {data} = await runStructuredAiGateway({
+        action: body.action,
+        prompt,
         config: {
           responseMimeType: 'application/json',
           responseSchema: adaptTextResponseSchema,
         },
-      });
+      },
+          adaptTextOutputSchema
+      );
 
-      if (!response.text) {
-        return res.status(500).json({ error: 'Empty response from Gemini API' });
-      }
-
-      const parsedData = JSON.parse(response.text);
-      return res.status(200).json(parsedData);
+      return res.status(200).json(data);
     }
 
     if (body.action === 'generateLesson') {
@@ -180,20 +176,16 @@ ${sourceText}`;
         Article:
         ${articleText}`;
 
-      const response = await generateWithFallback({
-        contents: prompt,
+      const {data} = await runStructuredAiGateway({
+        action: body.action,
+        prompt,
         config: {
           responseMimeType: 'application/json',
           responseSchema: generateLessonSchema,
         },
-      });
+      }, generateLessonOutputSchema);
 
-      if (!response.text) {
-        return res.status(500).json({ error: 'Empty response from Gemini API' });
-      }
-
-      const parsedData = JSON.parse(response.text);
-      return res.status(200).json(parsedData);
+      return res.status(200).json(data);
     }
 
     if (body.action === 'chat') {
@@ -230,20 +222,16 @@ ${sourceText}`;
         5. Offer a short, natural reply the student could say next in 'suggested_reply' (matching level ${level}).`;
 
 
-      const response = await generateWithFallback({
-        contents: prompt,
+      const {data} = await runStructuredAiGateway({
+        action: body.action,
+        prompt,
         config: {
           responseMimeType: 'application/json',
           responseSchema: chatSchema,
         },
-      });
+      }, chatOutputSchema);
 
-      if (!response.text) {
-        return res.status(500).json({ error: 'Empty response from Gemini API' });
-      }
-
-      const parsedData = JSON.parse(response.text);
-      return res.status(200).json(parsedData);
+      return res.status(200).json(data);
     }
 
     return res.status(400).json({ error: 'Unsupported action' });

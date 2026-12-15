@@ -1,7 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { Type } from '@google/genai';
-import {runAiGateway, runStructuredAiGateway} from "../lib/aiGateway.js";
+import { runStructuredAiGateway } from '../lib/aiGateway.js';
+import { loginOrRegisterByEmail, requireUser } from '../lib/auth.js';
 import { z } from 'zod';
+import { saveUserMemory, searchUserMemories } from '../lib/rag.js';
 
 export interface VocabularyItem {
   word: string;
@@ -30,7 +32,17 @@ export interface AdaptTextRequest {
   level: 'A2' | 'B1' | 'B2';
 }
 
-type ApiRequest = GenerateLessonRequest | ChatRequest | AdaptTextRequest;
+export interface LoginRequest {
+  action: 'login';
+  email: string;
+}
+
+type ApiRequest = GenerateLessonRequest | ChatRequest | AdaptTextRequest | LoginRequest;
+
+const loginZodSchema = z.object({
+  action: z.literal('login'),
+  email: z.string().email(),
+});
 
 const adaptTextZodSchema = z.object({
   action: z.literal('adaptText'),
@@ -44,14 +56,14 @@ const adaptTextOutputSchema = z.object({
 
 const generateLessonOutputSchema = z.object({
   vocabulary: z
-      .array(
-          z.object({
-            word: z.string().min(1),
-            translation: z.string().min(1),
-            context_sentence: z.string().min(1),
-          })
-      )
-      .min(1),
+    .array(
+      z.object({
+        word: z.string().min(1),
+        translation: z.string().min(1),
+        context_sentence: z.string().min(1),
+      })
+    )
+    .min(1),
   scenario_intro: z.string().min(1),
   first_question: z.string().min(1),
 });
@@ -109,7 +121,7 @@ const adaptTextResponseSchema = {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -119,10 +131,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
-  if (!process.env.GEMINI_API_KEY) {
-    return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing' });
-  }
-
   const body = req.body as ApiRequest;
 
   if (!body || typeof body !== 'object' || !body.action) {
@@ -130,6 +138,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
+    if (body.action === 'login') {
+      const validationResult = loginZodSchema.safeParse(body);
+      if (!validationResult.success) {
+        return res.status(400).json({
+          error: 'Invalid parameters',
+          details: validationResult.error.issues,
+        });
+      }
+
+      const user = await loginOrRegisterByEmail(validationResult.data.email);
+      return res.status(200).json({
+        userId: user.id,
+        email: user.email,
+        token: user.api_token,
+      });
+    }
+
+    const authHeader = Array.isArray(req.headers.authorization)
+      ? req.headers.authorization[0]
+      : req.headers.authorization;
+    const user = await requireUser(authHeader);
+    if (!user) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing' });
+    }
+
     if (body.action === 'adaptText') {
       const validationResult = adaptTextZodSchema.safeParse(body);
       if (!validationResult.success) {
@@ -147,15 +184,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         Source Text:
         ${sourceText}`;
 
-      const {data} = await runStructuredAiGateway({
-        action: body.action,
-        prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: adaptTextResponseSchema,
+      const { data } = await runStructuredAiGateway(
+        {
+          action: body.action,
+          prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: adaptTextResponseSchema,
+          },
         },
-      },
-          adaptTextOutputSchema
+        adaptTextOutputSchema
       );
 
       return res.status(200).json(data);
@@ -168,22 +206,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ error: 'Missing or invalid parameters: articleText, level' });
       }
 
+      const memories = await searchUserMemories({
+        userId: user.id.toString(),
+        queryText: articleText.slice(0, 1000),
+        limit: 5,
+      });
+      const memoryBlock =
+          memories.length > 0
+              ? `\nStudent's relevant past vocabulary & mistakes (weave 1-2 naturally into practice if fitting):\n${memories
+                  .map((m) => `- [${m.kind}] ${m.content}`)
+                  .join('\n')}\n`
+              : '';
       const prompt = `You are a friendly language tutor. Create a short lesson based on the provided article for a student at CEFR level "${level}".
         - Select 3 to 5 useful vocabulary items from the article with translations and context sentences.
         - Write a brief scenario_intro (1-2 short sentences matching level ${level}).
         - Question rule for first_question: ${getQuestionRules(level)}
-        
+        ${memoryBlock}
         Article:
         ${articleText}`;
 
-      const {data} = await runStructuredAiGateway({
-        action: body.action,
-        prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: generateLessonSchema,
+
+      const { data } = await runStructuredAiGateway(
+        {
+          action: body.action,
+          prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: generateLessonSchema,
+          },
         },
-      }, generateLessonOutputSchema);
+        generateLessonOutputSchema
+      );
 
       return res.status(200).json(data);
     }
@@ -221,15 +274,43 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         4. If the student made grammar or vocabulary mistakes, provide one brief, gentle correction in 'grammar_feedback'. Otherwise set it to null.
         5. Offer a short, natural reply the student could say next in 'suggested_reply' (matching level ${level}).`;
 
-
-      const {data} = await runStructuredAiGateway({
-        action: body.action,
-        prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: chatSchema,
+      const { data } = await runStructuredAiGateway(
+        {
+          action: body.action,
+          prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: chatSchema,
+          },
         },
-      }, chatOutputSchema);
+        chatOutputSchema
+      );
+
+      const tasks: Promise<void>[] = [];
+
+      for (const word of data.used_words) {
+        tasks.push(
+            saveUserMemory({
+              userId: user.id.toString(),
+              kind: 'vocab',
+              content: `Mastered word: "${word}"`,
+            })
+        );
+      }
+
+      if (data.grammar_feedback) {
+        tasks.push(
+            saveUserMemory({
+              userId: user.id.toString(),
+              kind: 'mistake',
+              content: `Student said: "${userMessage}" | Correction: ${data.grammar_feedback}`,
+            })
+        );
+      }
+
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
+      }
 
       return res.status(200).json(data);
     }

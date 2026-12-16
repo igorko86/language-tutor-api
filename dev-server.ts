@@ -5,7 +5,7 @@ import handler from './api/ai.js';
 const PORT = 3001
 const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://localhost:${PORT}`);
-    console.log('run')
+
     if (url.pathname !== '/api/ai') {
         res.statusCode = 404;
         res.end('Not found');

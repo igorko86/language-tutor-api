@@ -4,6 +4,7 @@ import { runStructuredAiGateway } from '../lib/aiGateway.js';
 import { loginOrRegisterByEmail, requireUser } from '../lib/auth.js';
 import { z } from 'zod';
 import { saveUserMemory, searchUserMemories } from '../lib/rag.js';
+import crypto from 'crypto';
 
 export interface VocabularyItem {
   word: string;
@@ -289,20 +290,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const tasks: Promise<void>[] = [];
 
       for (const word of data.used_words) {
+        const cleanWord = word.trim().toLowerCase();
+        if (!cleanWord) continue;
+
         tasks.push(
             saveUserMemory({
               userId: user.id.toString(),
               kind: 'vocab',
               content: `Mastered word: "${word}"`,
+              dedupKey: `vocab:${cleanWord}`,
             })
         );
       }
 
       if (data.grammar_feedback) {
+        // Нормалізуємо фразу учня (прибираємо зайві пробіли та регістр) і обрізаємо до 80 символів,
+        // щоб однакова помилка в тій самій фразі збільшувала hit_count замість нового рядка.
+        const normalizedMsg = userMessage.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 80);
+
+
         tasks.push(
             saveUserMemory({
               userId: user.id.toString(),
               kind: 'mistake',
+              dedupKey: `mistake:${crypto.createHash('sha1').update(normalizedMsg).digest('hex').slice(0, 12)}`,
               content: `Student said: "${userMessage}" | Correction: ${data.grammar_feedback}`,
             })
         );

@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { loginOrRegisterByEmail } from '../lib/auth';
-import { saveUserMemory, hybridSearchUserMemories } from '../lib/rag';
+import { hybridSearchUserMemories } from '../lib/rag';
 import { rewriteSearchQuery, rerankMemories } from '../lib/reranker';
 import { pool } from '../lib/db';
 

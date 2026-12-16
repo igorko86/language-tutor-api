@@ -81,27 +81,52 @@ export async function rerankMemories(params: {
         Candidates:
         ${numberedList}`;
 
-    const res = await ai.models.generateContent({
-        model: FAST_MODEL,
-        contents: prompt,
-        config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-                type: Type.ARRAY,
-                items: {
-                    type: Type.OBJECT,
-                    properties: {
-                        index: { type: Type.INTEGER },
-                        score: { type: Type.NUMBER },
-                        reason: { type: Type.STRING },
-                    },
-                    required: ['index', 'score', 'reason'],
-                },
-            },
-        },
-    });
+    let rawJson: string | undefined;
 
-    const judgments = JSON.parse(res.text || '[]') as {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const res = await ai.models.generateContent({
+                model: FAST_MODEL,
+                contents: prompt,
+                config: {
+                    responseMimeType: 'application/json',
+                    responseSchema: {
+                        type: Type.ARRAY,
+                        items: {
+                            type: Type.OBJECT,
+                            properties: {
+                                index: { type: Type.INTEGER },
+                                score: { type: Type.NUMBER },
+                                reason: { type: Type.STRING },
+                            },
+                            required: ['index', 'score', 'reason'],
+                        },
+                    },
+                },
+            });
+            rawJson = res.text;
+            break;
+        } catch {
+            if (attempt === 0) {
+                await new Promise((r) => setTimeout(r, 1500));
+            }
+        }
+    }
+
+    // Fallback: якщо LLM-реранкер тимчасово лежить (503/429),
+    // не валим запит — віддаємо топ-K з Hybrid Search вище порогу схожості 0.53.
+    if (!rawJson) {
+        return candidates
+            .filter((c) => c.vectorSimilarity >= 0.53 || c.keywordRank > 0)
+            .slice(0, topK)
+            .map((c) => ({
+                ...c,
+                rerankScore: Math.round(c.vectorSimilarity * 10),
+                rerankReason: 'Fallback to hybrid score (reranker unavailable)',
+            }));
+    }
+
+    const judgments = JSON.parse(rawJson || '[]') as {
         index: number;
         score: number;
         reason: string;

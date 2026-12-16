@@ -3,8 +3,14 @@ import { Type } from '@google/genai';
 import { runStructuredAiGateway } from '../lib/aiGateway.js';
 import { loginOrRegisterByEmail, requireUser } from '../lib/auth.js';
 import { z } from 'zod';
-import { saveUserMemory, searchUserMemories } from '../lib/rag.js';
-import crypto from 'crypto';
+
+import crypto from 'node:crypto';
+import {
+  saveUserMemory,
+  saveDocumentWithChunks,
+  hybridSearchUserMemories,
+} from '../lib/rag.js';
+import { rewriteSearchQuery, rerankMemories } from '../lib/reranker.js';
 
 export interface VocabularyItem {
   word: string;
@@ -38,7 +44,14 @@ export interface LoginRequest {
   email: string;
 }
 
-type ApiRequest = GenerateLessonRequest | ChatRequest | AdaptTextRequest | LoginRequest;
+export interface SaveNoteRequest {
+  action: 'saveNote';
+  fullText: string;       // Обов'язково: текст статті або конспекту для збереження
+  title?: string;         // Необов'язково: заголовок статті (за замовчуванням 'Saved Article')
+  docId?: string;         // Необов'язково: стабільний ID (наприклад, URL сторінки)
+}
+
+type ApiRequest = GenerateLessonRequest | ChatRequest | AdaptTextRequest | LoginRequest | SaveNoteRequest;
 
 const loginZodSchema = z.object({
   action: z.literal('login'),
@@ -168,6 +181,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing' });
     }
 
+    if (body.action === 'saveNote') {
+      const title = typeof body.title === 'string' ? body.title.trim() : 'Saved Article';
+      const fullText = typeof body.fullText === 'string' ? body.fullText.trim() : '';
+
+      if (!fullText) {
+        return res.status(400).json({ error: 'fullText is required' });
+      }
+
+      // Генеруємо стабільний docId від заголовка або URL, щоб повторне збереження оновлювало статтю
+      const rawDocKey = typeof body.docId === 'string' && body.docId.trim()
+          ? body.docId.trim()
+          : title.toLowerCase();
+      const docId = crypto.createHash('sha1').update(rawDocKey).digest('hex').slice(0, 12);
+
+      const chunksSaved = await saveDocumentWithChunks({
+        userId: user.id.toString(),
+        docId,
+        title,
+        fullText,
+        maxTokens: 80,
+        overlapTokens: 16,
+      });
+
+      return res.status(200).json({
+        ok: true,
+        docId,
+        title,
+        chunksSaved,
+      });
+    }
+
+
     if (body.action === 'adaptText') {
       const validationResult = adaptTextZodSchema.safeParse(body);
       if (!validationResult.success) {
@@ -180,10 +225,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { sourceText, level } = validationResult.data;
 
       const prompt = `Rewrite the following text to adapt it to the CEFR language level "${level}".
-        Keep all facts, main ideas, and key details intact while adjusting the vocabulary, complexity, and sentence structure to fit the ${level} level.
+Keep all facts, main ideas, and key details intact while adjusting the vocabulary, complexity, and sentence structure to fit the ${level} level.
         
-        Source Text:
-        ${sourceText}`;
+Source Text:
+${sourceText}`;
 
       const { data } = await runStructuredAiGateway(
         {
@@ -207,24 +252,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ error: 'Missing or invalid parameters: articleText, level' });
       }
 
-      const memories = await searchUserMemories({
+      const lessonQuery = articleText.slice(0, 800);
+      const candidates = await hybridSearchUserMemories({
         userId: user.id.toString(),
-        queryText: articleText.slice(0, 1000),
-        limit: 5,
+        queryText: lessonQuery,
+        limit: 8,
       });
+
+      const topMemories = await rerankMemories({
+        queryText: lessonQuery,
+        candidates,
+        topK: 4,
+        minScore: 6,
+      });
+
       const memoryBlock =
-          memories.length > 0
-              ? `\nStudent's relevant past vocabulary & mistakes (weave 1-2 naturally into practice if fitting):\n${memories
+          topMemories.length > 0
+              ? `\nStudent's relevant past vocabulary, mistakes & saved notes (weave 1-2 naturally into practice if fitting):\n${topMemories
                   .map((m) => `- [${m.kind}] ${m.content}`)
                   .join('\n')}\n`
               : '';
+
       const prompt = `You are a friendly language tutor. Create a short lesson based on the provided article for a student at CEFR level "${level}".
-        - Select 3 to 5 useful vocabulary items from the article with translations and context sentences.
-        - Write a brief scenario_intro (1-2 short sentences matching level ${level}).
-        - Question rule for first_question: ${getQuestionRules(level)}
-        ${memoryBlock}
-        Article:
-        ${articleText}`;
+- Select 3 to 5 useful vocabulary items from the article with translations and context sentences.
+- Write a brief scenario_intro (1-2 short sentences matching level ${level}).
+- Question rule for first_question: ${getQuestionRules(level)}
+${memoryBlock}
+Article:
+${articleText}`;
 
 
       const { data } = await runStructuredAiGateway(
@@ -259,21 +314,49 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .map((msg) => `${msg.role === 'user' ? 'Student' : 'Tutor'}: ${msg.text}`)
         .join('\n');
       const level = body.level || 'B1';
-      const prompt = `You are an interactive AI language tutor chatting with a student at CEFR level "${level}" about an article.
-        Article Context: ${articleText}
-        Target Vocabulary to practice: ${targetWords.join(', ')}
-        
-        Chat History:
-        ${historyContext}
-        
-        Student: ${userMessage}
-        
-        Instructions:
-        1. Reply naturally in 1-2 short sentences matching level ${level} to keep the dialogue moving.
-        2. End tutor_reply with a question following this rule: ${getQuestionRules(level)}
-        3. Identify which target words the student successfully used in their last message and list them in 'used_words'.
-        4. If the student made grammar or vocabulary mistakes, provide one brief, gentle correction in 'grammar_feedback'. Otherwise set it to null.
-        5. Offer a short, natural reply the student could say next in 'suggested_reply' (matching level ${level}).`;
+
+      const rewrittenQuery = await rewriteSearchQuery({
+        userMessage,
+        recentHistory: Array.isArray(body.chatHistory) ? body.chatHistory : [],
+      });
+
+      const chatCandidates = await hybridSearchUserMemories({
+        userId: user.id.toString(),
+        queryText: rewrittenQuery,
+        limit: 6,
+      });
+
+      const relevantMemories = await rerankMemories({
+        queryText: rewrittenQuery,
+        candidates: chatCandidates,
+        topK: 3,
+        minScore: 6,
+      });
+
+      const chatMemoryBlock =
+          relevantMemories.length > 0
+              ? `\nRelevant student memory (use ONLY if directly helpful to answer or reinforce past learning; never invent memories not listed here):\n${relevantMemories
+                  .map((m) => `- [${m.kind}] ${m.content}`)
+                  .join('\n')}\n`
+              : '';
+
+      const prompt =
+`You are an interactive AI language tutor chatting with a student at CEFR level "${level}" about an article.
+Article Context: ${articleText}
+Target Vocabulary to practice: ${targetWords.join(', ')}
+${chatMemoryBlock}
+Chat History:
+${historyContext}
+
+Student: ${userMessage}
+
+Instructions:
+1. Reply naturally in 1-2 short sentences matching level ${level} to keep the dialogue moving.
+2. End tutor_reply with a question following this rule: ${getQuestionRules(level)}
+3. Identify which target words the student successfully used in their last message and list them in 'used_words'.
+4. If the student made grammar or vocabulary mistakes, provide one brief, gentle correction in 'grammar_feedback'. Otherwise set it to null.
+5. Offer a short, natural reply the student could say next in 'suggested_reply' (matching level ${level}).`;
+
 
       const { data } = await runStructuredAiGateway(
         {
@@ -297,8 +380,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             saveUserMemory({
               userId: user.id.toString(),
               kind: 'vocab',
-              content: `Mastered word: "${word}"`,
               dedupKey: `vocab:${cleanWord}`,
+              content: `Mastered word: "${word}"`,
+              metadata: { level, source: 'chat' },
             })
         );
       }
@@ -315,6 +399,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               kind: 'mistake',
               dedupKey: `mistake:${crypto.createHash('sha1').update(normalizedMsg).digest('hex').slice(0, 12)}`,
               content: `Student said: "${userMessage}" | Correction: ${data.grammar_feedback}`,
+              metadata: { level, source: 'chat' },
             })
         );
       }
@@ -325,6 +410,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       return res.status(200).json(data);
     }
+
 
     return res.status(400).json({ error: 'Unsupported action' });
   } catch (error: unknown) {

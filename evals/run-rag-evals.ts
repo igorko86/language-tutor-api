@@ -1,9 +1,9 @@
 import 'dotenv/config';
 import { GoogleGenAI, Type } from '@google/genai';
-import { loginOrRegisterByEmail } from '../lib/auth';
-import { saveUserMemory, saveDocumentWithChunks, hybridSearchUserMemories } from '../lib/rag';
-import { rewriteSearchQuery, rerankMemories } from '../lib/reranker';
-import { pool } from '../lib/db';
+import { loginOrRegisterByEmail } from '../lib/auth.js';
+import { saveUserMemory, saveDocumentWithChunks, hybridSearchUserMemories } from '../lib/rag.js';
+import { rewriteSearchQuery, rerankMemories } from '../lib/reranker.js';
+import { pool } from '../lib/db.js';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
@@ -77,19 +77,19 @@ async function main() {
 
     // 1. Наповнюємо базу знань учня
     await saveUserMemory({
-        userId: user.id,
+        userId: user.id.toString(),
         kind: 'vocab',
         dedupKey: 'vocab:idempotency',
         content: 'idempotency: retrying a payment request twice will not charge the customer twice',
     });
     await saveUserMemory({
-        userId: user.id,
+        userId: user.id.toString(),
         kind: 'vocab',
         dedupKey: 'vocab:concurrency',
         content: 'concurrency: handling multiple user requests at the same time safely',
     });
     await saveUserMemory({
-        userId: user.id,
+        userId: user.id.toString(),
         kind: 'mistake',
         dedupKey: 'mistake:go-went',
         content: 'Student said: "I goed to office" | Correction: Use irregular past tense "went" instead of "goed"',
@@ -102,7 +102,7 @@ PostgreSQL handles millions of rows smoothly when indexes match your WHERE claus
   `.trim();
 
     await saveDocumentWithChunks({
-        userId: user.id,
+        userId: user.id.toString(),
         docId: 'pg-guide',
         title: 'Database & Habits',
         fullText: article,
@@ -124,7 +124,7 @@ PostgreSQL handles millions of rows smoothly when indexes match your WHERE claus
     for (const tc of TEST_CASES) {
         console.log(`\n▶ ${tc.name}`);
         const rewritten = await rewriteSearchQuery({ userMessage: tc.userQuery });
-        const candidates = await hybridSearchUserMemories({ userId: user.id, queryText: rewritten, limit: 6 });
+        const candidates = await hybridSearchUserMemories({ userId: user.id.toString(), queryText: rewritten, limit: 6 });
         const top3 = await rerankMemories({ queryText: rewritten, candidates, topK: 3, minScore: 6 });
 
         const foundKeys = top3.map((item) => idToKey.get(item.id) || 'unknown');

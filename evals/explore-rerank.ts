@@ -1,8 +1,8 @@
 import 'dotenv/config';
-import { loginOrRegisterByEmail } from '../lib/auth';
-import { hybridSearchUserMemories } from '../lib/rag';
-import { rewriteSearchQuery, rerankMemories } from '../lib/reranker';
-import { pool } from '../lib/db';
+import { loginOrRegisterByEmail } from '../lib/auth.js';
+import { hybridSearchUserMemories } from '../lib/rag.js';
+import { rewriteSearchQuery, rerankMemories } from '../lib/reranker.js';
+import { pool } from '../lib/db.js';
 
 async function main() {
     const user = await loginOrRegisterByEmail('hybrid-lab@test.com');
@@ -15,7 +15,7 @@ async function main() {
     console.log(`2. REWRITTEN QUERY:\n   "${rewritten}"\n`);
 
     const hybridCandidates = await hybridSearchUserMemories({
-        userId: user.id,
+        userId: user.id.toString(),
         queryText: rewritten,
         limit: 6,
     });

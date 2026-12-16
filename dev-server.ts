@@ -1,8 +1,9 @@
 import 'dotenv/config';
 import http from 'node:http';
+import type { VercelRequest, VercelResponse } from '@vercel/node';
 import handler from './api/ai.js';
 
-const PORT = 3001
+const PORT = 3001;
 const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://localhost:${PORT}`);
 
@@ -13,7 +14,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk);
+    for await (const chunk of req) chunks.push(chunk as Buffer);
     const raw = Buffer.concat(chunks).toString('utf8');
 
     let body: unknown = undefined;
@@ -30,6 +31,7 @@ const server = http.createServer(async (req, res) => {
     const vercelReq = Object.assign(req, {
         body,
         query: Object.fromEntries(url.searchParams.entries()),
+        cookies: {},
     });
 
     const vercelRes = Object.assign(res, {
@@ -51,7 +53,7 @@ const server = http.createServer(async (req, res) => {
     });
     console.log(req.method, url.pathname, body);
 
-    await handler(vercelReq as any, vercelRes as any);
+    await handler(vercelReq as unknown as VercelRequest, vercelRes as unknown as VercelResponse);
 });
 
 server.listen(PORT, () => {

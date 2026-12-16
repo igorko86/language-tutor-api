@@ -61,8 +61,6 @@ export interface GatewayResult {
     estimatedCostUsd: number;
 }
 
-
-
 export type Advisor = (
     ctx: GatewayContext,
     next: (updatedCtx: GatewayContext) => Promise<GatewayResult>

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import {pool} from './db.js';
+import { pool } from './db.js';
 
 export interface User {
   id: string | number;
@@ -18,8 +18,9 @@ export async function loginOrRegisterByEmail(email: string): Promise<User> {
     [normalizedEmail]
   );
 
-  if (existingResult.rows.length > 0) {
-    return existingResult.rows[0];
+  const user = existingResult.rows[0];
+  if (user) {
+    return user;
   }
 
   const id = `usr_${crypto.randomUUID()}`;
@@ -29,7 +30,11 @@ export async function loginOrRegisterByEmail(email: string): Promise<User> {
     [id, normalizedEmail, apiToken]
   );
 
-  return insertResult.rows[0];
+  const newUser = insertResult.rows[0];
+  if (!newUser) {
+    throw new Error('Failed to create user');
+  }
+  return newUser;
 }
 
 export async function requireUser(authHeader: string | undefined): Promise<User | null> {
@@ -47,9 +52,6 @@ export async function requireUser(authHeader: string | undefined): Promise<User 
     [token]
   );
 
-  if (result.rows.length > 0) {
-    return result.rows[0];
-  }
-
-  return null;
+  const user = result.rows[0];
+  return user ?? null;
 }

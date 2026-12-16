@@ -1,7 +1,7 @@
 import 'dotenv/config';
-import { loginOrRegisterByEmail } from '../lib/auth';
-import { saveUserMemory, saveDocumentWithChunks, searchUserMemories } from '../lib/rag';
-import { pool } from '../lib/db';
+import { loginOrRegisterByEmail } from '../lib/auth.js';
+import { saveUserMemory, saveDocumentWithChunks, searchUserMemories } from '../lib/rag.js';
+import { pool } from '../lib/db.js';
 
 const MULTI_TOPIC_ARTICLE = `
 Morning espresso feels great, yet drinking caffeine after 2 PM blocks adenosine receptors in the brain. Even if you fall asleep easily, deep restorative sleep drops noticeably, leaving you groggy the next morning.
@@ -24,7 +24,7 @@ async function main() {
 
     // Варіант А: пхаємо всю статтю в ОДИН вектор (антипатерн)
     await saveUserMemory({
-        userId: wholeUser.id,
+        userId: wholeUser.id.toString(),
         kind: 'note',
         content: MULTI_TOPIC_ARTICLE,
         metadata: { mode: 'whole' },
@@ -33,23 +33,23 @@ async function main() {
 
     // Варіант Б: ріжемо статтю на чанки по 320 символів із перекриттям 60
     const count = await saveDocumentWithChunks({
-        userId: chunkedUser.id,
+        userId: chunkedUser.id.toString(),
         docId: 'guide-1',
         title: 'Mixed Work & Life Notes',
         fullText: MULTI_TOPIC_ARTICLE,
-        maxChunkSize: 320,
-        overlap: 60,
+        maxTokens: 320,
+        overlapTokens: 60,
     });
     console.log(`Saved ${count} chunks for chunkedUser.`);
 
     const query = 'Why do too many database indexes make writes slower?';
     console.log(`\nQuery: "${query}"\n`);
 
-    const wholeRes = await searchUserMemories({ userId: wholeUser.id, queryText: query, minSimilarity: 0 });
+    const wholeRes = await searchUserMemories({ userId: wholeUser.id.toString(), queryText: query, minSimilarity: 0 });
     console.log('--- WHOLE ARTICLE (1 vector) ---');
     console.log(`sim=${wholeRes[0]?.similarity.toFixed(3)} | len=${wholeRes[0]?.content.length} chars`);
 
-    const chunkRes = await searchUserMemories({ userId: chunkedUser.id, queryText: query, minSimilarity: 0, limit: 2 });
+    const chunkRes = await searchUserMemories({ userId: chunkedUser.id.toString(), queryText: query, minSimilarity: 0, limit: 2 });
     console.log('\n--- CHUNKED ARTICLE ---');
     for (const r of chunkRes) {
         console.log(`sim=${r.similarity.toFixed(3)} | chunk=#${r.metadata.chunkIndex} | "${r.content}"`);

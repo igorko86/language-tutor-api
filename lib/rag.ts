@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
-import { pool } from './db';
-import { chunkTextByTokens } from './chunker';
+import { pool } from './db.js';
+import { chunkTextByTokens } from './chunker.js';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
@@ -125,12 +125,12 @@ export async function saveDocumentWithChunks(params: {
     docId: string;
     title: string;
     fullText: string;
-    maxChunkSize?: number;
-    overlap?: number;
+    maxTokens?: number;
+    overlapTokens?: number;
 }): Promise<number> {
     const chunks = chunkTextByTokens(params.fullText, {
-        maxChunkSize: params.maxChunkSize ?? 400,
-        overlap: params.overlap ?? 70,
+        maxTokens: params.maxTokens ?? 400,
+        overlapTokens: params.overlapTokens ?? 70,
     });
 
     for (const ch of chunks) {
@@ -199,7 +199,7 @@ function toPgVector(vec: number[]): string {
 
 /**
  * Зберігає факт/слово/помилку в довгострокову пам'ять користувача.
- * Завдяки ON CONFLICT не плодить дублікати, а збільшує лічильник повторень hit_count.
+ * Завдяки ON CONFLICT не плодит дублікати, а збільшує лічильник повторень hit_count.
  */
 export async function saveUserMemory(params: {
     userId: string;

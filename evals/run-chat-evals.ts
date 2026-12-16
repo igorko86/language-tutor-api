@@ -45,7 +45,6 @@ function extractReply(data: Record<string, unknown>): string {
     return typeof found === 'string' ? found.trim() : '';
 }
 
-
 async function main() {
     let passed = 0;
 
@@ -89,7 +88,6 @@ async function main() {
             mentionsCorrectionWhenNeeded:
                 !c.expectCorrection ||
                 (typeof data.grammar_feedback === 'string' && data.grammar_feedback.trim().length > 0),
-
         };
 
         const ok = Object.values(checks).every(Boolean);

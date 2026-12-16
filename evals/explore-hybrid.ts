@@ -1,7 +1,7 @@
 import 'dotenv/config';
-import { loginOrRegisterByEmail } from '../lib/auth';
-import { saveUserMemory, searchUserMemories, hybridSearchUserMemories } from '../lib/rag';
-import { pool } from '../lib/db';
+import { loginOrRegisterByEmail } from '../lib/auth.js';
+import { saveUserMemory, searchUserMemories, hybridSearchUserMemories } from '../lib/rag.js';
+import { pool } from '../lib/db.js';
 
 async function main() {
     const user = await loginOrRegisterByEmail('hybrid-lab@test.com');
@@ -17,7 +17,7 @@ async function main() {
 
     for (const item of items) {
         await saveUserMemory({
-            userId: user.id,
+            userId: user.id.toString(),
             kind: 'vocab',
             dedupKey: item.key,
             content: item.text,
@@ -28,13 +28,13 @@ async function main() {
     const query = 'What does idempotency mean in API design?';
     console.log(`Query: "${query}"\n`);
 
-    const vecOnly = await searchUserMemories({ userId: user.id, queryText: query, limit: 3, minSimilarity: 0.4 });
+    const vecOnly = await searchUserMemories({ userId: user.id.toString(), queryText: query, limit: 3, minSimilarity: 0.4 });
     console.log('--- VECTOR ONLY ---');
     for (const r of vecOnly) {
         console.log(`  sim=${r.similarity.toFixed(3)} | ${r.content}`);
     }
 
-    const hybrid = await hybridSearchUserMemories({ userId: user.id, queryText: query, limit: 3 });
+    const hybrid = await hybridSearchUserMemories({ userId: user.id.toString(), queryText: query, limit: 3 });
     console.log('\n--- HYBRID (Vector + Keyword + RRF) ---');
     for (const r of hybrid) {
         console.log(

@@ -4,6 +4,117 @@ import { chunkTextByTokens } from './chunker';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
+export interface HybridSearchResult {
+    id: number;
+    kind: string;
+    content: string;
+    vectorSimilarity: number;
+    keywordRank: number;
+    rrfScore: number;
+    hitCount: number;
+    metadata: Record<string, unknown>;
+}
+
+/**
+ * Гібридний пошук (Dense Vector + Sparse Keyword + Reciprocal Rank Fusion).
+ * 1. vector_hits бере топ-20 кандидатів за косинусною близькістю (синоніми та зміст).
+ * 2. keyword_hits бере топ-20 кандидатів за точними основами слів через tsvector (рідкісні терміни, коди, ідіоми).
+ * 3. FULL OUTER JOIN об'єднує обидва списки й рахує RRF = 1/(60 + rank_vec) + 1/(60 + rank_kw).
+ */
+export async function hybridSearchUserMemories(params: {
+    userId: string;
+    queryText: string;
+    kind?: 'vocab' | 'mistake' | 'note';
+    limit?: number;
+}): Promise<HybridSearchResult[]> {
+    const clean = params.queryText.trim();
+    if (!clean) return [];
+
+    const vec = await embedText(clean);
+    const limit = params.limit ?? 5;
+    const rrfK = 60;
+
+    const res = await pool.query<{
+        id: number;
+        kind: string;
+        content: string;
+        vector_similarity: number;
+        keyword_rank: number;
+        rrf_score: number;
+        hit_count: number;
+        metadata: Record<string, unknown>;
+    }>(
+
+`WITH or_query AS (
+        -- Перетворюємо "What does idempotency mean in API design?"
+    -- спочатку в 'idempot' & 'mean' & 'api' & 'design', а потім міняємо & на | (OR),
+        -- щоб збіг хоча б за одним важливим словом (idempotency) уже знаходив запис!
+    SELECT NULLIF(
+        replace(plainto_tsquery('english', $4)::text, ' & ', ' | '),
+        ''
+    )::tsquery AS q
+),
+    vector_hits AS (
+        SELECT
+    id,
+    1 - (embedding <=> $2::vector) AS similarity,
+        ROW_NUMBER() OVER (ORDER BY embedding <=> $2::vector ASC) AS rank
+    FROM user_memories
+    WHERE user_id = $1
+    AND ($3::text IS NULL OR kind = $3)
+    AND 1 - (embedding <=> $2::vector) >= 0.45
+    ORDER BY embedding <=> $2::vector ASC
+    LIMIT 20
+),
+    keyword_hits AS (
+        SELECT
+    m.id,
+        ts_rank_cd(m.search_tsv, oq.q) AS kw_score,
+        ROW_NUMBER() OVER (
+        ORDER BY ts_rank_cd(m.search_tsv, oq.q) DESC
+) AS rank
+    FROM user_memories m
+    CROSS JOIN or_query oq
+    WHERE m.user_id = $1
+    AND ($3::text IS NULL OR m.kind = $3)
+    AND oq.q IS NOT NULL
+    AND m.search_tsv @@ oq.q
+    ORDER BY kw_score DESC
+    LIMIT 20
+)
+    SELECT
+    m.id,
+        m.kind,
+        m.content,
+        COALESCE(v.similarity, 1 - (m.embedding <=> $2::vector)) AS vector_similarity,
+        COALESCE(k.kw_score, 0) AS keyword_rank,
+        (
+            COALESCE(1.0 / ($5 + v.rank), 0.0) +
+            COALESCE(1.0 / ($5 + k.rank), 0.0)
+        ) AS rrf_score,
+        m.hit_count,
+        m.metadata
+    FROM user_memories m
+    LEFT JOIN vector_hits v ON m.id = v.id
+    LEFT JOIN keyword_hits k ON m.id = k.id
+    WHERE m.user_id = $1
+    AND (v.id IS NOT NULL OR k.id IS NOT NULL)
+    ORDER BY rrf_score DESC
+    LIMIT $6`,
+        [params.userId, toPgVector(vec), params.kind ?? null, clean, rrfK, limit]
+    );
+
+    return res.rows.map((row) => ({
+        id: Number(row.id),
+        kind: row.kind,
+        content: row.content,
+        vectorSimilarity: Number(row.vector_similarity),
+        keywordRank: Number(row.keyword_rank),
+        rrfScore: Number(row.rrf_score),
+        hitCount: row.hit_count,
+        metadata: row.metadata ?? {},
+    }));
+}
 
 /**
  * Розбиває довгий документ (статтю або конспект) на чанки та зберігає кожен із власним вектором.
